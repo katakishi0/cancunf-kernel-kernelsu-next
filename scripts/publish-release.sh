@@ -3,30 +3,32 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
+ANDROID_TARGET_VERSION="${ANDROID_TARGET_VERSION:?ANDROID_TARGET_VERSION must be 15, 16, or 17}"
+[[ "$ANDROID_TARGET_VERSION" == 15 || "$ANDROID_TARGET_VERSION" == 16 || "$ANDROID_TARGET_VERSION" == 17 ]]
 [[ -s "$DIST_DIR/SHA256SUMS" ]]
-ZIP_FILE=("$DIST_DIR"/DragonHeart-cancunf-*-KSU-Next-3.5.0.zip)
+ZIP_FILE=("$DIST_DIR"/ProfilerX-cancunf-Android"${ANDROID_TARGET_VERSION}"-*-KSU-Next-3.5.0.zip)
 [[ -s "${ZIP_FILE[0]}" ]]
 
 if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-    TAG="${GITHUB_REF#refs/tags/}"
-    TITLE="Cancunf KernelSU-Next ${TAG}"
+    TAG="${GITHUB_REF#refs/tags/}-android${ANDROID_TARGET_VERSION}"
+    TITLE="Profiler X Cancunf Android ${ANDROID_TARGET_VERSION} ${GITHUB_REF#refs/tags/}"
     PRERELEASE=false
 elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
-    TAG="nightly-$(date -u +%Y%m%d)-${GITHUB_SHA:0:8}"
-    TITLE="Cancunf KernelSU-Next nightly ${TAG}"
+    TAG="nightly-android${ANDROID_TARGET_VERSION}-$(date -u +%Y%m%d)-${GITHUB_SHA:0:8}"
+    TITLE="Profiler X Cancunf Android ${ANDROID_TARGET_VERSION} nightly ${GITHUB_SHA:0:8}"
     PRERELEASE=true
 else
-    TAG="manual-$(date -u +%Y%m%d)-${GITHUB_SHA:0:8}"
-    TITLE="Cancunf KernelSU-Next build ${TAG}"
+    TAG="manual-android${ANDROID_TARGET_VERSION}-$(date -u +%Y%m%d)-${GITHUB_SHA:0:8}"
+    TITLE="Profiler X Cancunf Android ${ANDROID_TARGET_VERSION} build ${GITHUB_SHA:0:8}"
     PRERELEASE=true
 fi
 
-NOTES=$(cat <<'EOF'
-Automated experimental build for the Motorola moto g54 5G (`cancunf`).
+NOTES=$(cat <<EOF
+Automated experimental **Profiler X** build for the Motorola moto g54 5G (\`cancunf\`), targeting Android ${ANDROID_TARGET_VERSION}.
 
-Assets include an AnyKernel3 installer ZIP, the kernel `Image.gz`, `mt6855.dtb`, `dtbo.img`, build configuration, module lists, and SHA-256 checksums.
+Assets include a target-version-gated AnyKernel3 installer ZIP, \`Image.gz\`, \`mt6855.dtb\`, \`dtbo.img\`, build configuration, module lists, metadata, and SHA-256 checksums. The installer checks the device codename and Android release before proceeding.
 
-**No boot test has been performed. This release is not verified for any specific installed Lunaris build.** The `boot.img` file is not generated because this workflow does not have a matching base boot image and verified ramdisk/header data. Do not flash unless you understand the device-specific recovery path and have verified ROM compatibility.
+**Compilation success is not a boot or compatibility test.** No physical-device validation was performed, and this release is not verified against a specific Lunaris build, ROM fingerprint, vendor image, or module ABI. A matching base \`boot.img\` and verified boot-header/ramdisk data are unavailable, so no \`boot.img\` is generated. Do not treat the Android version gate as proof of ROM compatibility.
 EOF
 )
 

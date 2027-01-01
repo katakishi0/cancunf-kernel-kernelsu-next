@@ -9,13 +9,13 @@ function update_localversion() {
     # Set localversion by reading version file
     VERSION=$(grep ver= ${KERNEL_DIR}/version | cut -d= -f2)
     ${KERNEL_DIR}/scripts/config --file ${KERNEL_DIR}/arch/arm64/configs/dragonheart_defconfig \
-    --set-str CONFIG_LOCALVERSION "-DragonHeart-${VERSION}"
+    --set-str CONFIG_LOCALVERSION "-ProfilerX-${VERSION}"
 }
 POST_KERNEL_BUILD_CMDS="reset_localversion"
 function reset_localversion() {
     # Reset localversion with scripts/config
     ${KERNEL_DIR}/scripts/config --file ${KERNEL_DIR}/arch/arm64/configs/dragonheart_defconfig \
-    --set-str CONFIG_LOCALVERSION "-DragonHeart"
+    --set-str CONFIG_LOCALVERSION "-ProfilerX"
 }
 
 MAKE_GOALS="

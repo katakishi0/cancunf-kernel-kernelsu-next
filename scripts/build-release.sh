@@ -7,8 +7,13 @@ cd "$ROOT_DIR"
 KERNEL_COMMIT="$(git rev-parse HEAD)"
 KSU_COMMIT="11c5ff88ed5da6dde1ffef055335352a37c36ae6"
 CLANG_COMMIT="54220fd601050b350b2af7adc913089ebf0e7aed"
-DEVICE_TREE_COMMIT="43c34e1934bb2e02337f9c41a9f040b14837ecb4"
 ANYKERNEL_COMMIT="9edff93e6b126fbc9c42cab9b2199fb19b579d5d"
+ANDROID_TARGET_VERSION="${ANDROID_TARGET_VERSION:-16}"
+case "$ANDROID_TARGET_VERSION" in
+    15) DEVICE_TREE_COMMIT="b35b995c6e44aecc0fd6da1b89e0903e150b381b" ;;
+    16|17) DEVICE_TREE_COMMIT="43c34e1934bb2e02337f9c41a9f040b14837ecb4" ;;
+    *) echo "Unsupported Android target: $ANDROID_TARGET_VERSION (choose 15, 16, or 17)" >&2; exit 2 ;;
+esac
 
 WORK_DIR="${WORK_DIR:-$ROOT_DIR/.work}"
 OUT_DIR="${OUT_DIR:-$WORK_DIR/out}"
@@ -57,7 +62,7 @@ make "${MAKE_ARGS[@]}" dragonheart_defconfig
     --enable MODVERSIONS \
     --enable EXT4_FS \
     --enable KALLSYMS_ALL \
-    --set-str LOCALVERSION "-DragonHeart"
+    --set-str LOCALVERSION "-ProfilerX-Android${ANDROID_TARGET_VERSION}"
 make "${MAKE_ARGS[@]}" olddefconfig
 
 grep -q '^CONFIG_KSU=y$' "$OUT_DIR/.config"
@@ -85,7 +90,7 @@ cp -p "$OUT_DIR/.config" "$DIST_DIR/kernel.config"
 cp -p "$OUT_DIR/System.map" "$DIST_DIR/System.map"
 cp -p "$OUT_DIR/vmlinux" "$DIST_DIR/vmlinux"
 
-# Fetch device-tree module lists from a fixed Cancunf Android 16 source revision.
+# Fetch module lists from the pinned Cancunf device-tree snapshot for this Android target.
 MODULE_LISTS="$WORK_DIR/module-lists"
 mkdir -p "$MODULE_LISTS"
 for list in modules.load.vendor_dlkm modules.load.vendor_boot modules.load.recovery; do
@@ -184,6 +189,21 @@ git -C "$AK3_DIR" remote add origin https://github.com/cyberknight777/anykernel3
 git -C "$AK3_DIR" fetch --depth=1 origin "$ANYKERNEL_COMMIT"
 git -C "$AK3_DIR" checkout -q --detach FETCH_HEAD
 rm -f "$AK3_DIR/README.md"
+if [[ "$(grep -c '^supported.versions=' "$AK3_DIR/anykernel.sh")" -ne 1 ]]; then
+    echo "Expected exactly one AnyKernel Android version gate" >&2
+    exit 1
+fi
+grep -Fxq 'do.devicecheck=1' "$AK3_DIR/anykernel.sh" || {
+    echo "Pinned AnyKernel installer has no mandatory device check" >&2; exit 1;
+}
+grep -Fxq 'device.name1=cancunf' "$AK3_DIR/anykernel.sh" || {
+    echo "Pinned AnyKernel installer is not restricted to cancunf" >&2; exit 1;
+}
+sed -i -E \
+    -e 's/^kernel\.string=.*/kernel.string=Profiler X for Motorola moto G54 5G (DragonHeart source)/' \
+    -e "s/^supported\\.versions=.*/supported.versions=${ANDROID_TARGET_VERSION}/" \
+    "$AK3_DIR/anykernel.sh"
+grep -Fxq "supported.versions=${ANDROID_TARGET_VERSION}" "$AK3_DIR/anykernel.sh"
 cp -p "$DIST_DIR/Image.gz" "$AK3_DIR/Image.gz"
 cat "$DIST_DIR/mt6855.dtb" > "$AK3_DIR/dtb"
 cp -p "$DIST_DIR/dtbo.img" "$AK3_DIR/dtbo.img"
@@ -193,15 +213,17 @@ cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_fs_config" "$AK3_DIR/config/vendor
 cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_file_contexts" "$AK3_DIR/config/vendor_dlkm_file_contexts"
 
 VERSION="$(sed -n 's/^ver=//p' "$ROOT_DIR/version")"
-ZIP_NAME="DragonHeart-cancunf-${VERSION}-KSU-Next-3.5.0.zip"
+ZIP_NAME="ProfilerX-cancunf-Android${ANDROID_TARGET_VERSION}-${VERSION}-KSU-Next-3.5.0.zip"
 (
     cd "$AK3_DIR"
     zip -qr "$DIST_DIR/$ZIP_NAME" . -x '.git/*' -x 'README.md' -x '*.zip'
 )
 
 cat > "$DIST_DIR/build-info.txt" <<EOF
+Kernel name: Profiler X (based on DragonHeart Cancunf source)
 Device: Motorola moto g54 5G (cancunf)
-Target family: Android 16 / Cancunf community device tree
+Target Android release: ${ANDROID_TARGET_VERSION}
+Installer guards: ro.product.device=cancunf and ro.build.version.release=${ANDROID_TARGET_VERSION}
 Kernel source commit: ${KERNEL_COMMIT}
 KernelSU-Next commit: ${KSU_COMMIT}
 Clang toolchain commit: ${CLANG_COMMIT}
