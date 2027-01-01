@@ -1,38 +1,29 @@
-name: Profiler X Cancunf kernel builds
+name: Profiler X kernel builds
 
 on:
   push:
-    branches:
-      - '**'
-    tags:
-      - 'v*'
+    branches: [main]
   pull_request:
-    branches:
-      - '**'
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      publish_release:
-        description: Create or update a GitHub Release after successful builds
-        required: true
-        type: boolean
-        default: true
 
 permissions:
   contents: write
 
 concurrency:
   group: profilerx-cancunf-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: Profiler X for Android ${{ matrix.android_version }}
+    name: Android ${{ matrix.android_version }} / ${{ matrix.build_profile }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         android_version: ['15', '16', '17']
+        build_profile: ['standard', 'optimized']
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -54,30 +45,53 @@ jobs:
             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
           sudo rm -rf /var/lib/apt/lists/*
 
-      - name: Build kernel and package the target-specific AnyKernel3 installer
+      - name: Build target/profile ZIP
         env:
           JOBS: '2'
           ANDROID_TARGET_VERSION: ${{ matrix.android_version }}
+          BUILD_PROFILE: ${{ matrix.build_profile }}
         run: bash scripts/build-release.sh
 
-      - name: Upload workflow artifacts
+      - name: Upload only the ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: profilerx-cancunf-android${{ matrix.android_version }}-${{ github.sha }}
-          path: dist/*
+          name: profilerx-${{ github.sha }}-android${{ matrix.android_version }}-${{ matrix.build_profile }}
+          path: dist/*.zip
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish target-specific release assets
-        if: >-
-          startsWith(github.ref, 'refs/tags/v') ||
-          github.ref == 'refs/heads/main' ||
-          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+  publish:
+    name: Publish one combined Profiler X release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out full history for changelog generation
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download the six ZIP artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: profilerx-${{ github.sha }}-android*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify release payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t zips < <(find dist -maxdepth 1 -type f -name '*.zip' | sort)
+          [[ "${#zips[@]}" -eq 6 ]]
+          find dist -maxdepth 1 -type f ! -name '*.zip' -print -quit | grep -q . && exit 1 || true
+          printf 'Release ZIPs:\n'
+          printf '  %s\n' "${zips[@]}"
+
+      - name: Publish one versioned release with ZIPs only
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SHA: ${{ github.sha }}
-          GITHUB_REF: ${{ github.ref }}
-          EVENT_NAME: ${{ github.event_name }}
-          ANDROID_TARGET_VERSION: ${{ matrix.android_version }}
         run: bash scripts/publish-release.sh

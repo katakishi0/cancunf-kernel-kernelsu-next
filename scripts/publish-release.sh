@@ -3,60 +3,100 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
-ANDROID_TARGET_VERSION="${ANDROID_TARGET_VERSION:?ANDROID_TARGET_VERSION must be 15, 16, or 17}"
-[[ "$ANDROID_TARGET_VERSION" == 15 || "$ANDROID_TARGET_VERSION" == 16 || "$ANDROID_TARGET_VERSION" == 17 ]]
-[[ -s "$DIST_DIR/SHA256SUMS" ]]
-ZIP_FILE=("$DIST_DIR"/ProfilerX-cancunf-Android"${ANDROID_TARGET_VERSION}"-*-KSU-Next-3.5.0.zip)
-[[ -s "${ZIP_FILE[0]}" ]]
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+: "${GITHUB_SHA:?GITHUB_SHA is required}"
 
-if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-    TAG="${GITHUB_REF#refs/tags/}-android${ANDROID_TARGET_VERSION}"
-    TITLE="Profiler X Cancunf Android ${ANDROID_TARGET_VERSION} ${GITHUB_REF#refs/tags/}"
-    PRERELEASE=false
-elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
-    TAG="nightly-android${ANDROID_TARGET_VERSION}-$(date -u +%Y%m%d)-${GITHUB_SHA:0:8}"
-    TITLE="Profiler X Cancunf Android ${ANDROID_TARGET_VERSION} nightly ${GITHUB_SHA:0:8}"
-    PRERELEASE=true
-else
-    TAG="manual-android${ANDROID_TARGET_VERSION}-$(date -u +%Y%m%d)-${GITHUB_SHA:0:8}"
-    TITLE="Profiler X Cancunf Android ${ANDROID_TARGET_VERSION} build ${GITHUB_SHA:0:8}"
-    PRERELEASE=true
-fi
-
-NOTES=$(cat <<EOF
-Automated experimental **Profiler X** build for the Motorola moto g54 5G (\`cancunf\`), targeting Android ${ANDROID_TARGET_VERSION}.
-
-Assets include a target-version-gated AnyKernel3 installer ZIP, \`Image.gz\`, \`mt6855.dtb\`, \`dtbo.img\`, build configuration, module lists, metadata, and SHA-256 checksums. The installer checks the device codename and Android release before proceeding.
-
-**Compilation success is not a boot or compatibility test.** No physical-device validation was performed, and this release is not verified against a specific Lunaris build, ROM fingerprint, vendor image, or module ABI. A matching base \`boot.img\` and verified boot-header/ramdisk data are unavailable, so no \`boot.img\` is generated. Do not treat the Android version gate as proof of ROM compatibility.
-EOF
+EXPECTED_ZIPS=(
+    ProfilerX-Android15-KernelSU.zip
+    ProfilerX-Android16-KernelSU.zip
+    ProfilerX-Android17-KernelSU.zip
+    ProfilerX-Android15-Optimized-Schedutil.zip
+    ProfilerX-Android16-Optimized-Schedutil.zip
+    ProfilerX-Android17-Optimized-Schedutil.zip
 )
-
-ASSETS=(
-    "$DIST_DIR"/Image.gz
-    "$DIST_DIR"/mt6855.dtb
-    "$DIST_DIR"/dtbo.img
-    "${ZIP_FILE[0]}"
-    "$DIST_DIR"/kernel.config
-    "$DIST_DIR"/System.map
-    "$DIST_DIR"/build-info.txt
-    "$DIST_DIR"/SHA256SUMS
-    "$DIST_DIR"/modules.load.vendor_boot
-    "$DIST_DIR"/modules.load.vendor_dlkm
-    "$DIST_DIR"/modules.load.recovery
-)
-for asset in "${ASSETS[@]}"; do
-    [[ -s "$asset" ]] || { echo "Missing release asset: $asset" >&2; exit 1; }
+for name in "${EXPECTED_ZIPS[@]}"; do
+    [[ -s "$DIST_DIR/$name" ]] || { echo "Missing release ZIP: $name" >&2; exit 1; }
 done
 
-if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-    gh release upload "$TAG" "${ASSETS[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-else
-    CREATE_ARGS=(release create "$TAG" "${ASSETS[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES")
-    if [[ "$PRERELEASE" == true ]]; then
-        CREATE_ARGS+=(--prerelease)
+shopt -s nullglob
+ZIP_FILES=("$DIST_DIR"/*.zip)
+[[ "${#ZIP_FILES[@]}" -eq "${#EXPECTED_ZIPS[@]}" ]] || {
+    echo "Expected exactly ${#EXPECTED_ZIPS[@]} ZIPs; found ${#ZIP_FILES[@]}" >&2
+    exit 1
+}
+
+# Number the consolidated releases independently of older nightly release tags.
+mapfile -t RELEASE_TAGS < <(
+    gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name'
+)
+mapfile -t PROJECT_TAGS < <(
+    gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/profilerx-v" --jq '.[].ref | sub("^refs/tags/"; "")'
+)
+LATEST_VERSION=0
+for tag in "${RELEASE_TAGS[@]}" "${PROJECT_TAGS[@]}"; do
+    if [[ "$tag" =~ ^profilerx-v([0-9]+)$ ]]; then
+        number="${BASH_REMATCH[1]}"
+        if (( number > LATEST_VERSION )); then LATEST_VERSION="$number"; fi
     fi
-    gh "${CREATE_ARGS[@]}"
+done
+RELEASE_VERSION=$((LATEST_VERSION + 1))
+RELEASE_TAG="profilerx-v${RELEASE_VERSION}"
+RELEASE_TITLE="Profiler X V${RELEASE_VERSION} | Android 15, 16 & 17"
+PREVIOUS_TAG=""
+if (( LATEST_VERSION > 0 )); then PREVIOUS_TAG="profilerx-v${LATEST_VERSION}"; fi
+
+if [[ -n "$PREVIOUS_TAG" ]]; then
+    CHANGELOG="$(git log --no-merges --format='- %s (%h)' "${PREVIOUS_TAG}..${GITHUB_SHA}")"
+else
+    CHANGELOG="$(awk -v heading="## V${RELEASE_VERSION}" '
+        $0 == heading { active = 1; next }
+        active && /^## / { exit }
+        active { print }
+    ' "$ROOT_DIR/CHANGELOG.md")"
+fi
+if [[ -z "${CHANGELOG//[[:space:]]/}" ]]; then
+    CHANGELOG="- Build and packaging updates for this Profiler X release."
 fi
 
-echo "Published release: $TAG"
+CHECKSUMS=""
+for zip in "${ZIP_FILES[@]}"; do
+    digest="$(sha256sum "$zip" | awk '{print $1}')"
+    printf -v checksum_line -- '- %s: `%s`\n' "$(basename "$zip")" "$digest"
+    CHECKSUMS+="$checksum_line"
+done
+
+NOTES="$(cat <<EOF
+Profiler X community kernel packages for Motorola moto g54 5G (\`cancunf\`).
+
+This single release contains six ZIPs: Android 15, 16, and 17, each in the standard KernelSU-Next profile and the optimized Schedutil profile. Only installer ZIPs are attached.
+
+## Profiles
+
+- **KernelSU:** KernelSU-Next v3.5.0 built into the kernel; preserves the DragonHeart defconfig's performance governor default.
+- **Optimized-Schedutil:** same KernelSU-Next integration, with Schedutil selected as the default CPU-frequency governor; the performance governor remains available. This profile does not overclock or change voltage tables.
+
+The recommended separate Manager app is the standard KernelSU-Next v3.5.0 APK: https://github.com/KernelSU-Next/KernelSU-Next/releases/download/v3.5.0/KernelSU_Next_v3.5.0_33808-release.apk . The Manager is not included in these ZIPs.
+
+## Changelog
+
+$CHANGELOG
+
+## ZIP SHA-256
+
+$CHECKSUMS
+
+## Compatibility note
+
+The installer checks the device codename and Android major version. Those checks do not prove ROM-specific compatibility. Builds have not been boot-tested on hardware; match the ROM's vendor modules, partition layout, DTB/DTBO, and kernel ABI before installation.
+EOF
+)
+"
+
+gh release create "$RELEASE_TAG" "${ZIP_FILES[@]}" \
+    --repo "$GITHUB_REPOSITORY" \
+    --target "$GITHUB_SHA" \
+    --title "$RELEASE_TITLE" \
+    --notes "$NOTES" \
+    --prerelease
+
+echo "Published $RELEASE_TITLE ($RELEASE_TAG) with ${#ZIP_FILES[@]} ZIP assets."

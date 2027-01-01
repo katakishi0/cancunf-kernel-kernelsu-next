@@ -14,6 +14,18 @@ case "$ANDROID_TARGET_VERSION" in
     16|17) DEVICE_TREE_COMMIT="43c34e1934bb2e02337f9c41a9f040b14837ecb4" ;;
     *) echo "Unsupported Android target: $ANDROID_TARGET_VERSION (choose 15, 16, or 17)" >&2; exit 2 ;;
 esac
+BUILD_PROFILE="${BUILD_PROFILE:-standard}"
+case "$BUILD_PROFILE" in
+    standard)
+        PROFILE_SUFFIX="KernelSU"
+        PROFILE_LABEL="KernelSU-Next only; preserves the DragonHeart performance governor default"
+        ;;
+    optimized)
+        PROFILE_SUFFIX="Optimized-Schedutil"
+        PROFILE_LABEL="KernelSU-Next with schedutil as the default governor; performance remains available"
+        ;;
+    *) echo "Unsupported build profile: $BUILD_PROFILE (choose standard or optimized)" >&2; exit 2 ;;
+esac
 
 WORK_DIR="${WORK_DIR:-$ROOT_DIR/.work}"
 OUT_DIR="${OUT_DIR:-$WORK_DIR/out}"
@@ -66,17 +78,30 @@ make "${MAKE_ARGS[@]}" dragonheart_defconfig
     --enable MODULES \
     --enable MODVERSIONS \
     --enable EXT4_FS \
-    --enable KALLSYMS_ALL \
-    --set-str LOCALVERSION "-ProfilerX-Android${ANDROID_TARGET_VERSION}-Optimized-Schedutil"
+    --enable KALLSYMS_ALL
+case "$BUILD_PROFILE" in
+    standard)
+        "$ROOT_DIR/scripts/config" --file "$OUT_DIR/.config" \
+            --enable CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
+            --disable CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
+        ;;
+    optimized)
+        "$ROOT_DIR/scripts/config" --file "$OUT_DIR/.config" \
+            --disable CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
+            --enable CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
+        ;;
+esac
 "$ROOT_DIR/scripts/config" --file "$OUT_DIR/.config" \
-    --disable CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
-    --enable CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
+    --set-str LOCALVERSION "-ProfilerX-Android${ANDROID_TARGET_VERSION}-${PROFILE_SUFFIX}"
 make "${MAKE_ARGS[@]}" olddefconfig
 
 grep -q '^CONFIG_KSU=y$' "$OUT_DIR/.config"
 grep -q '^CONFIG_KPROBES=y$' "$OUT_DIR/.config"
-grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y$' "$OUT_DIR/.config"
 grep -q '^CONFIG_CPU_FREQ_GOV_PERFORMANCE=y$' "$OUT_DIR/.config"
+case "$BUILD_PROFILE" in
+    standard) grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y$' "$OUT_DIR/.config" ;;
+    optimized) grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y$' "$OUT_DIR/.config" ;;
+esac
 
 make -j"$JOBS" "${MAKE_ARGS[@]}" \
     Image.gz dtbo.img mediatek/mt6855.dtb modules
@@ -297,7 +322,7 @@ cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_fs_config" "$AK3_DIR/config/vendor
 cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_file_contexts" "$AK3_DIR/config/vendor_dlkm_file_contexts"
 
 VERSION="$(sed -n 's/^ver=//p' "$ROOT_DIR/version")"
-ZIP_NAME="ProfilerX-cancunf-Android${ANDROID_TARGET_VERSION}-${VERSION}-Optimized-Schedutil-KSU-Next-3.5.0.zip"
+ZIP_NAME="ProfilerX-Android${ANDROID_TARGET_VERSION}-${PROFILE_SUFFIX}.zip"
 (
     cd "$AK3_DIR"
     zip -qr "$DIST_DIR/$ZIP_NAME" . -x '.git/*' -x 'README.md' -x '*.zip'
@@ -307,7 +332,7 @@ cat > "$DIST_DIR/build-info.txt" <<EOF
 Kernel name: Profiler X (based on DragonHeart Cancunf source)
 Device: Motorola moto g54 5G (cancunf)
 Target Android release: ${ANDROID_TARGET_VERSION}
-Build profile: Optimized scheduler governor (schedutil default; performance governor remains available)
+Build profile: ${PROFILE_LABEL}
 Installer guards: ro.product.device=cancunf and ro.build.version.release=${ANDROID_TARGET_VERSION}
 Kernel source commit: ${KERNEL_COMMIT}
 KernelSU-Next commit: ${KSU_COMMIT}
