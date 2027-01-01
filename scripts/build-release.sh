@@ -43,7 +43,6 @@ MAKE_ARGS=(
     "LLVM_IAS=1"
     "CROSS_COMPILE=aarch64-linux-gnu-"
     "CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
-    "KCFLAGS=-Wno-error=unused-but-set-variable"
 )
 
 make "${MAKE_ARGS[@]}" dragonheart_defconfig
