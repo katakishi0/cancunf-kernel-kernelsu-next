@@ -43,6 +43,9 @@ MAKE_ARGS=(
     "LLVM_IAS=1"
     "CROSS_COMPILE=aarch64-linux-gnu-"
     "CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+    "KSU_GIT_VERSION_VALID=1"
+    "KSU_GIT_VERSION=3808"
+    "KSU_GIT_TAG=v3.5.0"
 )
 
 make "${MAKE_ARGS[@]}" dragonheart_defconfig
