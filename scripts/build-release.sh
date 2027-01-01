@@ -24,7 +24,10 @@ JOBS="${JOBS:-$(nproc)}"
 ARCH=arm64
 
 mkdir -p "$WORK_DIR" "$DIST_DIR"
-rm -rf "$OUT_DIR" "$DIST_DIR"/* "$AK3_DIR"
+if [[ "${RESUME_BUILD:-0}" != "1" ]]; then
+    rm -rf "$OUT_DIR"
+fi
+rm -rf "$DIST_DIR"/* "$AK3_DIR"
 
 if [[ ! -x "$TOOLCHAIN_DIR/bin/clang" ]]; then
     mkdir -p "$TOOLCHAIN_DIR"
@@ -45,6 +48,8 @@ MAKE_ARGS=(
     "ARCH=$ARCH"
     "SUBARCH=arm64"
     "LLVM=$TOOLCHAIN_DIR/bin/"
+    "HOSTCC=/usr/bin/gcc"
+    "HOSTCXX=/usr/bin/g++"
     "LLVM_IAS=1"
     "CROSS_COMPILE=aarch64-linux-gnu-"
     "CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
@@ -62,11 +67,16 @@ make "${MAKE_ARGS[@]}" dragonheart_defconfig
     --enable MODVERSIONS \
     --enable EXT4_FS \
     --enable KALLSYMS_ALL \
-    --set-str LOCALVERSION "-ProfilerX-Android${ANDROID_TARGET_VERSION}"
+    --set-str LOCALVERSION "-ProfilerX-Android${ANDROID_TARGET_VERSION}-Optimized-Schedutil"
+"$ROOT_DIR/scripts/config" --file "$OUT_DIR/.config" \
+    --disable CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
+    --enable CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
 make "${MAKE_ARGS[@]}" olddefconfig
 
 grep -q '^CONFIG_KSU=y$' "$OUT_DIR/.config"
 grep -q '^CONFIG_KPROBES=y$' "$OUT_DIR/.config"
+grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y$' "$OUT_DIR/.config"
+grep -q '^CONFIG_CPU_FREQ_GOV_PERFORMANCE=y$' "$OUT_DIR/.config"
 
 make -j"$JOBS" "${MAKE_ARGS[@]}" \
     Image.gz dtbo.img mediatek/mt6855.dtb modules
@@ -234,11 +244,33 @@ replacement = '''      [ "$SLOT" ] && SLOT=_$SLOT;
           1) SLOT=_b;;
         esac;
       fi;
+      if [ ! "$SLOT" ] && [ -x "$AKHOME/tools/slot-from-misc.sh" ]; then
+        slot_value=$("$AKHOME/tools/slot-from-misc.sh" 2>/dev/null);
+        case $slot_value in
+          _a|_b) SLOT=$slot_value;;
+        esac;
+      fi;
       [ "$SLOT" == "normal" ] && unset SLOT;'''
 if text.count(needle) != 1:
     raise SystemExit("Expected exactly one AnyKernel active-slot detection block")
 path.write_text(text.replace(needle, replacement))
 PY
+cp -p "$ROOT_DIR/scripts/slot-from-misc.sh" "$AK3_DIR/tools/slot-from-misc.sh"
+chmod 755 "$AK3_DIR/tools/slot-from-misc.sh"
+python3 - "$AK3_DIR/anykernel.sh" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+block = '$BOOTMODE || \\\nabort "[✗] Use userspace kernel flashing applications to flash"\n'
+if text.count(block) != 1:
+    raise SystemExit("Expected one userspace-only installation gate")
+path.write_text(text.replace(block, ""))
+PY
+grep -Fq 'slot-from-misc.sh' "$AK3_DIR/tools/ak3-core.sh"
+if grep -Fq 'Use userspace kernel flashing applications to flash' "$AK3_DIR/anykernel.sh"; then
+    echo "AnyKernel still rejects recovery installs" >&2; exit 1;
+fi
 grep -Fq 'androidboot.slot_suffix' "$AK3_DIR/tools/ak3-core.sh"
 grep -Fq 'bootctl get-current-slot' "$AK3_DIR/tools/ak3-core.sh"
 if [[ "$(grep -c '^supported.versions=' "$AK3_DIR/anykernel.sh")" -ne 1 ]]; then
@@ -265,7 +297,7 @@ cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_fs_config" "$AK3_DIR/config/vendor
 cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_file_contexts" "$AK3_DIR/config/vendor_dlkm_file_contexts"
 
 VERSION="$(sed -n 's/^ver=//p' "$ROOT_DIR/version")"
-ZIP_NAME="ProfilerX-cancunf-Android${ANDROID_TARGET_VERSION}-${VERSION}-KSU-Next-3.5.0.zip"
+ZIP_NAME="ProfilerX-cancunf-Android${ANDROID_TARGET_VERSION}-${VERSION}-Optimized-Schedutil-KSU-Next-3.5.0.zip"
 (
     cd "$AK3_DIR"
     zip -qr "$DIST_DIR/$ZIP_NAME" . -x '.git/*' -x 'README.md' -x '*.zip'
@@ -275,6 +307,7 @@ cat > "$DIST_DIR/build-info.txt" <<EOF
 Kernel name: Profiler X (based on DragonHeart Cancunf source)
 Device: Motorola moto g54 5G (cancunf)
 Target Android release: ${ANDROID_TARGET_VERSION}
+Build profile: Optimized scheduler governor (schedutil default; performance governor remains available)
 Installer guards: ro.product.device=cancunf and ro.build.version.release=${ANDROID_TARGET_VERSION}
 Kernel source commit: ${KERNEL_COMMIT}
 KernelSU-Next commit: ${KSU_COMMIT}
