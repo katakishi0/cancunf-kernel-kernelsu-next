@@ -189,6 +189,58 @@ git -C "$AK3_DIR" remote add origin https://github.com/cyberknight777/anykernel3
 git -C "$AK3_DIR" fetch --depth=1 origin "$ANYKERNEL_COMMIT"
 git -C "$AK3_DIR" checkout -q --detach FETCH_HEAD
 rm -f "$AK3_DIR/README.md"
+# Recent Android recoveries may expose the active slot only through bootconfig.
+python3 - "$AK3_DIR/tools/ak3-core.sh" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+local_decl = "  local blockfiles plistboot plistinit plistreco parttype name part mtdmount mtdpart mtdname target;"
+if text.count(local_decl) != 1:
+    raise SystemExit("Unexpected AnyKernel setup_ak local declaration")
+text = text.replace(local_decl, local_decl[:-1] + " slot_index slot_value;")
+needle = '''      [ "$SLOT" ] && SLOT=_$SLOT;
+      fi;
+      [ "$SLOT" == "normal" ] && unset SLOT;'''
+replacement = '''      [ "$SLOT" ] && SLOT=_$SLOT;
+      fi;
+      if [ ! "$SLOT" ] && [ -r /proc/bootconfig ]; then
+        SLOT=$(awk -F= '
+          $1 ~ /^[[:space:]]*androidboot[.]slot_suffix[[:space:]]*$/ {
+            value = $2
+            gsub(/[[:space:]" ]/, "", value)
+            if (value == "_a" || value == "_b") print value
+            exit
+          }' /proc/bootconfig 2>/dev/null);
+        if [ ! "$SLOT" ]; then
+          slot_value=$(awk -F= '
+            $1 ~ /^[[:space:]]*androidboot[.]slot[[:space:]]*$/ {
+              value = $2
+              gsub(/[[:space:]" ]/, "", value)
+              if (value == "a" || value == "b" || value == "_a" || value == "_b") print value
+              exit
+            }' /proc/bootconfig 2>/dev/null);
+          case $slot_value in
+            a|b) SLOT=_$slot_value;;
+            _a|_b) SLOT=$slot_value;;
+          esac;
+        fi;
+      fi;
+      if [ ! "$SLOT" ] && command -v bootctl >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+        slot_index=$(timeout 3 bootctl get-current-slot 2>/dev/null | tr -d '\r\n');
+        case $slot_index in
+          0) SLOT=_a;;
+          1) SLOT=_b;;
+        esac;
+      fi;
+      [ "$SLOT" == "normal" ] && unset SLOT;'''
+if text.count(needle) != 1:
+    raise SystemExit("Expected exactly one AnyKernel active-slot detection block")
+path.write_text(text.replace(needle, replacement))
+PY
+grep -Fq 'androidboot.slot_suffix' "$AK3_DIR/tools/ak3-core.sh"
+grep -Fq 'bootctl get-current-slot' "$AK3_DIR/tools/ak3-core.sh"
 if [[ "$(grep -c '^supported.versions=' "$AK3_DIR/anykernel.sh")" -ne 1 ]]; then
     echo "Expected exactly one AnyKernel Android version gate" >&2
     exit 1
