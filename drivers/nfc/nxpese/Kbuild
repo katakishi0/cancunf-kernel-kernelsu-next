@@ -1,0 +1,2 @@
+obj-$(CONFIG_NXP_ESE_P73)	+= nxp_ese.o
+nxp_ese-objs			:= p73.o

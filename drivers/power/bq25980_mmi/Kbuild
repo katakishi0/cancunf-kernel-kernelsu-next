@@ -1,0 +1,1 @@
+obj-$(CONFIG_BQ25980_MMI) += bq25980_mmi.o

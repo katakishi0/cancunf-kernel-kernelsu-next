@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+KERNEL_COMMIT="$(git rev-parse HEAD)"
+KSU_COMMIT="11c5ff88ed5da6dde1ffef055335352a37c36ae6"
+CLANG_COMMIT="54220fd601050b350b2af7adc913089ebf0e7aed"
+DEVICE_TREE_COMMIT="43c34e1934bb2e02337f9c41a9f040b14837ecb4"
+ANYKERNEL_COMMIT="9edff93e6b126fbc9c42cab9b2199fb19b579d5d"
+
+WORK_DIR="${WORK_DIR:-$ROOT_DIR/.work}"
+OUT_DIR="${OUT_DIR:-$WORK_DIR/out}"
+DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
+TOOLCHAIN_DIR="${TOOLCHAIN_DIR:-$WORK_DIR/clang}"
+AK3_DIR="${AK3_DIR:-$WORK_DIR/anykernel3}"
+JOBS="${JOBS:-$(nproc)}"
+ARCH=arm64
+
+mkdir -p "$WORK_DIR" "$DIST_DIR"
+rm -rf "$OUT_DIR" "$DIST_DIR"/* "$AK3_DIR"
+
+if [[ ! -x "$TOOLCHAIN_DIR/bin/clang" ]]; then
+    mkdir -p "$TOOLCHAIN_DIR"
+    curl -fL --retry 3 \
+      "https://codeload.github.com/LineageOS/android_prebuilts_clang_kernel_linux-x86_clang-r416183b/tar.gz/${CLANG_COMMIT}" \
+      | tar -xz --strip-components=1 -C "$TOOLCHAIN_DIR"
+fi
+
+export PATH="$TOOLCHAIN_DIR/bin:$PATH"
+export ARCH
+export SUBARCH=arm64
+export KBUILD_BUILD_USER="cancunf-ci"
+export KBUILD_BUILD_HOST="github-actions"
+export KBUILD_BUILD_VERSION="1"
+
+MAKE_ARGS=(
+    "O=$OUT_DIR"
+    "ARCH=$ARCH"
+    "SUBARCH=arm64"
+    "LLVM=$TOOLCHAIN_DIR/bin/"
+    "LLVM_IAS=1"
+    "CROSS_COMPILE=aarch64-linux-gnu-"
+    "CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+    "KCFLAGS=-Wno-error=unused-but-set-variable"
+)
+
+make "${MAKE_ARGS[@]}" dragonheart_defconfig
+"$ROOT_DIR/scripts/config" --file "$OUT_DIR/.config" \
+    --enable KSU \
+    --enable KPROBES \
+    --enable KRETPROBES \
+    --enable MODULES \
+    --enable MODVERSIONS \
+    --enable EXT4_FS \
+    --enable KALLSYMS_ALL \
+    --set-str LOCALVERSION "-DragonHeart"
+make "${MAKE_ARGS[@]}" olddefconfig
+
+grep -q '^CONFIG_KSU=y$' "$OUT_DIR/.config"
+grep -q '^CONFIG_KPROBES=y$' "$OUT_DIR/.config"
+
+make -j"$JOBS" "${MAKE_ARGS[@]}" \
+    Image.gz dtbo.img mediatek/mt6855.dtb modules
+
+KERNEL_RELEASE="$(make -s "${MAKE_ARGS[@]}" kernelrelease)"
+make -j"$JOBS" "${MAKE_ARGS[@]}" \
+    INSTALL_MOD_PATH="$OUT_DIR/modules" modules_install
+
+IMAGE="$OUT_DIR/arch/arm64/boot/Image.gz"
+DTB="$OUT_DIR/arch/arm64/boot/dts/mediatek/mt6855.dtb"
+DTBO="$OUT_DIR/arch/arm64/boot/dtbo.img"
+MODULE_ROOT="$OUT_DIR/modules/lib/modules/$KERNEL_RELEASE"
+for required in "$IMAGE" "$DTB" "$DTBO" "$MODULE_ROOT"; do
+    [[ -e "$required" ]] || { echo "Missing build output: $required" >&2; exit 1; }
+done
+
+cp -p "$IMAGE" "$DIST_DIR/Image.gz"
+cp -p "$DTB" "$DIST_DIR/mt6855.dtb"
+cp -p "$DTBO" "$DIST_DIR/dtbo.img"
+cp -p "$OUT_DIR/.config" "$DIST_DIR/kernel.config"
+cp -p "$OUT_DIR/System.map" "$DIST_DIR/System.map"
+cp -p "$OUT_DIR/vmlinux" "$DIST_DIR/vmlinux"
+
+# Fetch device-tree module lists from a fixed Cancunf Android 16 source revision.
+MODULE_LISTS="$WORK_DIR/module-lists"
+mkdir -p "$MODULE_LISTS"
+for list in modules.load.vendor_dlkm modules.load.vendor_boot modules.load.recovery; do
+    curl -fL --retry 3 \
+      "https://raw.githubusercontent.com/yaap/device_motorola_cancunf/${DEVICE_TREE_COMMIT}/modules/${list}" \
+      -o "$MODULE_LISTS/$list"
+done
+
+# These extra modules are part of the original DragonHeart Cancunf staging recipe.
+DLKM_EXTRA=(
+    bq25980_mmi.ko bt_drv_connac1x.ko connfem.ko fmradio_drv_mt6631_6635.ko
+    gps_drv_stp.ko gps_pwr.ko ilitek_v3_mmi.ko leds-gpio.ko
+    mmi_decrete_charger_cp_qc3p.ko mmi_info.ko nova_0flash_mmi_v2.ko
+    nxp_ese.ko nxp_i2c.ko qpnp_adaptive_charge.ko sec_nfc.ko
+    sensors_class.ko sx937x_sar.ko utags.ko wlan_drv_gen4m_6855.ko
+    wmt_chrdev_wifi.ko wmt_drv.ko
+)
+VENDOR_BOOT_EXTRA=(
+    clk-dbg-mt6855.ko clk-disable-unused.ko clk-fmeter-mt6855.ko
+    emi-mpu-hook-v1.ko ilitek_v3_mmi.ko mmi_info.ko
+    mtk_battery_oc_throttling.ko mtk-cqdma.ko mtk_dynamic_loading_throttling.ko
+    mtk_low_battery_throttling.ko mtk-mbox.ko mtk_mdpm.ko mtk_pbm.ko
+    mtk-pm-domain-disable-unused.ko mtk_rpmsg_mbox.ko mtk_tinysys_ipi.ko
+    nova_0flash_mmi_v2.ko reboot-mode.ko sec.ko sensors_class.ko
+    spmi-mtk-mpu.ko syscon-reboot-mode.ko zram.ko zsmalloc.ko
+)
+
+DLKM_STAGE="$OUT_DIR/vendor_dlkm"
+VENDOR_STAGE="$OUT_DIR/vendor_ramdisk"
+DLKM_BASE="$DLKM_STAGE/lib/modules/0.0"
+VENDOR_BASE="$VENDOR_STAGE/lib/modules/0.0"
+DLKM_MODULES="$DLKM_BASE/vendor/lib/modules"
+VENDOR_MODULES="$VENDOR_BASE/lib/modules"
+mkdir -p "$DLKM_MODULES" "$VENDOR_MODULES"
+
+find "$MODULE_ROOT" -type f -name '*.ko' -exec cp -p '{}' "$DIST_DIR/" \;
+
+copy_modules_from_list() {
+    local list_path="$1" target="$2" name
+    while IFS= read -r name; do
+        [[ -z "$name" ]] && continue
+        [[ -f "$DIST_DIR/$name" ]] || { echo "Listed module was not built: $name" >&2; exit 1; }
+        cp -p "$DIST_DIR/$name" "$target/$name"
+    done < "$list_path"
+}
+
+copy_modules_from_list "$MODULE_LISTS/modules.load.vendor_dlkm" "$DLKM_MODULES"
+copy_modules_from_list "$MODULE_LISTS/modules.load.vendor_boot" "$VENDOR_MODULES"
+for name in "${DLKM_EXTRA[@]}"; do
+    [[ -f "$DIST_DIR/$name" ]] || { echo "Required extra vendor_dlkm module was not built: $name" >&2; exit 1; }
+    cp -p "$DIST_DIR/$name" "$DLKM_MODULES/$name"
+done
+for name in "${VENDOR_BOOT_EXTRA[@]}"; do
+    [[ -f "$DIST_DIR/$name" ]] || { echo "Required extra vendor_boot module was not built: $name" >&2; exit 1; }
+    cp -p "$DIST_DIR/$name" "$VENDOR_MODULES/$name"
+done
+cp "$MODULE_LISTS/modules.load.vendor_dlkm" "$DLKM_MODULES/modules.load"
+cp "$MODULE_LISTS/modules.load.vendor_boot" "$VENDOR_MODULES/modules.load"
+
+# Build module dependency metadata and the payload format expected by the Cancunf AnyKernel3 installer.
+depmod -b "$DLKM_STAGE" 0.0
+cp "$DLKM_BASE"/modules.{alias,dep,softdep} "$DLKM_MODULES/"
+sed -i -e 's|\([^: ]*lib/modules/[^: ]*\)|/\1|g' "$DLKM_MODULES/modules.dep"
+mkdir -p "$DIST_DIR/anykernel-config"
+cat > "$DIST_DIR/anykernel-config/vendor_dlkm_fs_config" <<'EOF'
+/ 0 0 0755
+vendor_dlkm/ 0 0 0755
+vendor_dlkm/lost+found 0 0 0755
+vendor_dlkm/etc 0 0 0755
+vendor_dlkm/etc/NOTICE.xml.gz 0 0 0644
+vendor_dlkm/etc/build.prop 0 0 0644
+vendor_dlkm/etc/fs_config_dirs 0 0 0644
+vendor_dlkm/etc/fs_config_files 0 0 0644
+vendor_dlkm/lib 0 0 0755
+vendor_dlkm/lib/modules 0 0 0755
+EOF
+cat > "$DIST_DIR/anykernel-config/vendor_dlkm_file_contexts" <<'EOF'
+/ u:object_r:vendor_file:s0
+/vendor_dlkm(/.*)? u:object_r:vendor_file:s0
+/vendor_dlkm/etc(/.*)? u:object_r:vendor_configs_file:s0
+EOF
+for file in "$DLKM_MODULES"/*; do
+    printf 'vendor_dlkm/lib/modules/%s 0 0 0644\n' "$(basename "$file")" \
+      >> "$DIST_DIR/anykernel-config/vendor_dlkm_fs_config"
+done
+mkdir -p "$DIST_DIR/modules"
+tar -C "$DLKM_BASE/vendor" -cpf - lib | xz -9e -T0 > "$DIST_DIR/modules/dlkm.tar.xz"
+(
+    cd "$VENDOR_BASE"
+    find lib -type f -print | sort | cpio -o -H newc
+) | lz4 -l -12 --favor-decSpeed > "$DIST_DIR/modules/dlkm.cpio.lz4"
+
+# Pin the device-specific installer source rather than following a moving branch.
+git init -q "$AK3_DIR"
+git -C "$AK3_DIR" remote add origin https://github.com/cyberknight777/anykernel3.git
+git -C "$AK3_DIR" fetch --depth=1 origin "$ANYKERNEL_COMMIT"
+git -C "$AK3_DIR" checkout -q --detach FETCH_HEAD
+rm -f "$AK3_DIR/README.md"
+cp -p "$DIST_DIR/Image.gz" "$AK3_DIR/Image.gz"
+cat "$DIST_DIR/mt6855.dtb" > "$AK3_DIR/dtb"
+cp -p "$DIST_DIR/dtbo.img" "$AK3_DIR/dtbo.img"
+cp -p "$DIST_DIR/modules/dlkm.cpio.lz4" "$AK3_DIR/modules/dlkm.cpio.lz4"
+cp -p "$DIST_DIR/modules/dlkm.tar.xz" "$AK3_DIR/modules/dlkm.tar.xz"
+cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_fs_config" "$AK3_DIR/config/vendor_dlkm_fs_config"
+cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_file_contexts" "$AK3_DIR/config/vendor_dlkm_file_contexts"
+
+VERSION="$(sed -n 's/^ver=//p' "$ROOT_DIR/version")"
+ZIP_NAME="DragonHeart-cancunf-${VERSION}-KSU-Next-3.5.0.zip"
+(
+    cd "$AK3_DIR"
+    zip -qr "$DIST_DIR/$ZIP_NAME" . -x '.git/*' -x 'README.md' -x '*.zip'
+)
+
+cat > "$DIST_DIR/build-info.txt" <<EOF
+Device: Motorola moto g54 5G (cancunf)
+Target family: Android 16 / Cancunf community device tree
+Kernel source commit: ${KERNEL_COMMIT}
+KernelSU-Next commit: ${KSU_COMMIT}
+Clang toolchain commit: ${CLANG_COMMIT}
+Cancunf module-list source commit: ${DEVICE_TREE_COMMIT}
+AnyKernel3 installer commit: ${ANYKERNEL_COMMIT}
+Kernel release: ${KERNEL_RELEASE}
+AnyKernel package: ${ZIP_NAME}
+boot.img: not generated; a matching base boot image and verified header/ramdisk data are required.
+Hardware validation: not performed.
+EOF
+
+# Preserve build metadata and create checksums for all releasable files.
+cp "$MODULE_LISTS"/modules.load.* "$DIST_DIR/"
+(
+    cd "$DIST_DIR"
+    find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 \
+      | sort -z \
+      | xargs -0 sha256sum > SHA256SUMS
+)
+echo "Artifacts are in: $DIST_DIR"
+ls -lh "$DIST_DIR"

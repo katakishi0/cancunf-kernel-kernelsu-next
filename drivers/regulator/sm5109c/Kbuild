@@ -1,0 +1,1 @@
+obj-$(CONFIG_MOTO_SM5109C)	+= sm5109c.o
