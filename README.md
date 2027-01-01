@@ -4,7 +4,7 @@ Profiler X is an independent community kernel project based on the DragonHeart L
 
 ## Releases at a glance
 
-Each successful release on `main` publishes one GitHub Release named **Profiler X V1**, **Profiler X V2**, and so on. A release contains six installer ZIPs: one standard KernelSU-Next build and one optimized Schedutil build for each Android target (15, 16, and 17). Only ZIP files are attached to the GitHub Release; build intermediates and raw images are not published there.
+Each successful release on `main` publishes **two separate GitHub Releases**. The standard release is named **Profiler X V1**, **Profiler X V2**, and so on; the optimized line is named **Profiler X 0.1 Optimized**, **Profiler X 0.2 Optimized**, and so on. Each release contains only its own three installer ZIPs for Android 15, 16, and 17. Only ZIP files are attached; build intermediates and raw images are not published.
 
 See [CHANGELOG.md](CHANGELOG.md) for the project history. Release notes repeat the version-specific changelog and list SHA-256 digests for the ZIP assets.
 
@@ -14,7 +14,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the project history. Release notes repeat t
 |---|---|
 | Device target | Motorola moto g54 5G (`cancunf`) |
 | Android build targets | 15, 16, and 17 |
-| Build profiles | Standard KernelSU-Next; Optimized-Schedutil |
+| Build profiles | Standard KernelSU-Next; Optimized-Schedutil, published separately |
 | Kernel source | DragonHeart `android12-5.10`, Linux `5.10.276` |
 | Root integration | KernelSU-Next v3.5.0, built in (`CONFIG_KSU=y`) |
 | ROM-specific validation | Not verified for a specific Lunaris fingerprint, vendor image, or module ABI |
@@ -64,9 +64,9 @@ GitHub Actions is defined in `.github/workflows/kernel.yml`:
 
 - The build matrix covers Android 15, 16, and 17 in both profiles (six ZIPs total).
 - Pull requests build and retain only the ZIP artifacts; they do not create a GitHub Release.
-- A successful `main` build publishes a single pre-release with the three Android targets and both profiles.
-- The release tag sequence is `profilerx-v1`, `profilerx-v2`, and onward. Older `nightly-*` tags are not used for this sequence.
-- The GitHub Release contains only the six ZIP installers. SHA-256 digests appear in the release notes rather than as extra assets.
+- A successful `main` build publishes two separate pre-releases: a standard KernelSU-Next release and an Optimized-Schedutil release.
+- Standard tags use `profilerx-v1`, `profilerx-v2`, and onward. Optimized tags use `profilerx-optimized-v0.1`, `profilerx-optimized-v0.2`, and onward. Older `nightly-*` tags are not used for either sequence.
+- Each GitHub Release contains exactly three ZIP installers for its own profile. SHA-256 digests appear in that release's notes rather than as extra assets.
 
 ### Run a build from GitHub CLI
 

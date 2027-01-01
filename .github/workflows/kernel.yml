@@ -61,7 +61,7 @@ jobs:
           retention-days: 30
 
   publish:
-    name: Publish one combined Profiler X release
+    name: Publish separate standard and optimized releases
     needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -72,7 +72,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download the six ZIP artifacts
+      - name: Download the six ZIP artifacts for two releases
         uses: actions/download-artifact@v4
         with:
           pattern: profilerx-${{ github.sha }}-android*
@@ -89,7 +89,7 @@ jobs:
           printf 'Release ZIPs:\n'
           printf '  %s\n' "${zips[@]}"
 
-      - name: Publish one versioned release with ZIPs only
+      - name: Publish standard and optimized releases with ZIPs only
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
