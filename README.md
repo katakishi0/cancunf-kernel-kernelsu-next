@@ -1,82 +1,93 @@
 # Profiler X for Motorola moto g54 5G (`cancunf`)
 
-Profiler X is an independent community kernel project based on the DragonHeart Linux 5.10.276 Cancunf source. It builds Android 15, 16, and 17 installer packages with KernelSU-Next v3.5.0 integrated into the kernel. This project is not an official Motorola or Lunaris release.
+Profiler X is an independent community kernel project based on the DragonHeart Linux 5.10.276 Cancunf source. It builds Android 15, 16, and 17 AnyKernel3 ZIPs. The project is not an official Motorola, Lunaris, KernelSU-Next, or BakaSU release.
 
-## Releases at a glance
+## Release lines
 
-Each successful release on `main` publishes **two separate GitHub Releases**. The standard release is named **Profiler X V1**, **Profiler X V2**, and so on; the optimized line is named **Profiler X 0.1 Optimized**, **Profiler X 0.2 Optimized**, and so on. Each release contains only its own three installer ZIPs for Android 15, 16, and 17. Only ZIP files are attached; build intermediates and raw images are not published.
+Successful pushes to `main` build six KernelSU-Next ZIPs and publish **two separate GitHub Releases**:
 
-See [CHANGELOG.md](CHANGELOG.md) for the project history. Release notes repeat the version-specific changelog and list SHA-256 digests for the ZIP assets.
+- **Profiler X V1**, **V2**, and onward: the standard profile, Android 15/16/17.
+- **Profiler X 0.1 Optimized**, **0.2 Optimized**, and onward: the separate optimized profile, Android 15/16/17.
 
-## Project status
+Each release contains only its own three ZIP installers. The Optimized profile selects `schedutil` as the default governor; it does not add overclocking, voltage changes, modules, or new frequency tables. See [CHANGELOG.md](CHANGELOG.md) for stable release history.
 
-| Item | Status |
+The experimental **BakaSU** build is a separate, manually dispatched CI workflow. It produces three temporary GitHub Actions artifacts (Android 15/16/17), not a GitHub Release, and is never mixed into either stable release line.
+
+## Build overview
+
+| Item | Details |
 |---|---|
-| Device target | Motorola moto g54 5G (`cancunf`) |
-| Android build targets | 15, 16, and 17 |
-| Build profiles | Standard KernelSU-Next; Optimized-Schedutil, published separately |
+| Device | Motorola moto g54 5G (`cancunf`) |
 | Kernel source | DragonHeart `android12-5.10`, Linux `5.10.276` |
-| Root integration | KernelSU-Next v3.5.0, built in (`CONFIG_KSU=y`) |
-| ROM-specific validation | Not verified for a specific Lunaris fingerprint, vendor image, or module ABI |
+| Android targets | 15, 16, and 17 |
+| Stable root integration | KernelSU-Next v3.5.0, built into the kernel (`CONFIG_KSU=y`) |
+| Experimental root integration | BakaSU v1.0.0, built into the kernel; replaces KernelSU-Next in that build |
+| Installer | Device- and Android-version-guarded Cancunf AnyKernel3 package |
+| Build validation | CI compilation and package checks; hardware/ROM-specific boot validation is not claimed |
 
-The branch label `android12-5.10` refers to the kernel source line, not the Android version of the installed ROM. The Android number in a ZIP is an installer guard and does not establish compatibility with every ROM based on that Android release.
+The source branch name `android12-5.10` identifies the kernel source line, not the Android version of the installed ROM. The Android number in a ZIP is an installer guard, not proof that the kernel ABI, vendor modules, DTB/DTBO, ramdisk, or partition layout match a particular ROM.
 
-## Build profiles
+## KernelSU-Next stable profiles
 
-The two profiles share the same kernel source, device support, and built-in KernelSU-Next v3.5.0 integration. The difference is limited to the default CPU-frequency governor.
+Both stable profiles use the same kernel source and built-in KernelSU-Next v3.5.0 integration. Their only intended configuration difference is the default CPU-frequency governor.
 
-| Profile | KernelSU | Default governor | What changes |
+| Profile | Root implementation | Default governor | ZIP suffix |
 |---|---|---|---|
-| **KernelSU** (`ProfilerX-Android<version>-KernelSU.zip`) | KernelSU-Next v3.5.0 built in | Preserves the DragonHeart defconfig default: `performance` | Baseline profile; does not apply the optimized governor selection. |
-| **Optimized-Schedutil** (`ProfilerX-Android<version>-Optimized-Schedutil.zip`) | Same KernelSU-Next v3.5.0 | `schedutil` | Selects Schedutil by default; the performance governor remains compiled and available. |
+| Standard | KernelSU-Next v3.5.0 | DragonHeart defconfig default (`performance`) | `KernelSU` |
+| Optimized | KernelSU-Next v3.5.0 | `schedutil` (`performance` remains available) | `Optimized-Schedutil` |
 
-The optimized profile does **not** add CPU overclocking, voltage changes, KernelSU modules, or extra frequency tables. The separate experimental overclock work is not included in these releases.
+The kernel includes the root implementation, not its Android Manager app. Install the Manager APK separately. The project recommends the standard KernelSU-Next v3.5.0 Manager from the [official v3.5.0 release](https://github.com/KernelSU-Next/KernelSU-Next/releases/tag/v3.5.0): [`KernelSU_Next_v3.5.0_33808-release.apk`](https://github.com/KernelSU-Next/KernelSU-Next/releases/download/v3.5.0/KernelSU_Next_v3.5.0_33808-release.apk). The same upstream release also provides a separate spoofed APK; this project does not recommend it.
 
-## KernelSU-Next and Manager
+## Experimental BakaSU multi-manager variant
 
-The kernel contains **KernelSU-Next v3.5.0** as a built-in kernel feature. It does not contain the Manager APK, and the installer ZIP does not install an Android app.
+BakaSU is integrated into the kernel source for this variant; it is **not a KernelSU module**. It replaces KernelSU-Next as the active root implementation. Do not install it as though it were a second, simultaneous kernel driver.
 
-Use the standard **KernelSU-Next v3.5.0 Manager** from the official [v3.5.0 release](https://github.com/KernelSU-Next/KernelSU-Next/releases/tag/v3.5.0): [`KernelSU_Next_v3.5.0_33808-release.apk`](https://github.com/KernelSU-Next/KernelSU-Next/releases/download/v3.5.0/KernelSU_Next_v3.5.0_33808-release.apk). The same release also contains a separate “spoofed” APK; this project recommends the standard APK, not the spoofed variant. KernelSU-Next is the only root implementation enabled here; BakaSU and ReSukiSU are not included.
+The build pins [BakaSU v1.0.0](https://github.com/Baka-SU/BakaSU/releases/tag/v1.0.0) and enables `CONFIG_KSU_MULTI_MANAGER_SUPPORT`. The upstream BakaSU manager documentation lists the BakaSU Manager, official KernelSU Manager, and KOWSU Manager signatures among the built-in recognized managers. Therefore, the upstream multi-manager configuration includes support for the **official KernelSU Manager**; the Manager APK is still a separate installation.
 
-The upstream KernelSU-Next compatibility table includes Linux kernels from 4.4 through 6.18. That broad project-level range is not a device-specific compatibility guarantee for every ROM or Manager version.
+BakaSU describes itself as formerly ReSukiSU, but that project history does **not** guarantee that every old ReSukiSU or third-party Manager APK will work automatically with this pinned BakaSU build. BakaSU Manager can configure an additional trusted Manager signature, subject to BakaSU's supported signature rules. Trusting extra Managers expands the attack surface; only add a Manager you trust.
 
-## Device installer and slot handling
+Cancunf is a non-GKI Linux 5.10 device. BakaSU's Tracepoint hook is not the documented guaranteed path for this non-GKI target, so the build selects `CONFIG_KSU_MANUAL_HOOK` and applies the required source hooks for stat, execve, faccessat, and reboot. The hook patch is deliberately pinned to the Cancunf Linux 5.10 source layout; it fails rather than silently applying to an unrecognized layout. Automatic setuid, initrc-read, and input hooks are also enabled in the BakaSU configuration.
 
-The AnyKernel3 installer is restricted to `cancunf` and the selected Android major version. It tries the usual boot properties, bootconfig, and `bootctl` sources first. If those are unavailable, it reads the AOSP `bootloader_control` record in `misc` and accepts `_a` or `_b` only when its magic, version, slot count, and CRC32 validate. The fallback is read-only: it does not write `misc`, guess a slot, or flash both slots. Installation stops if no valid active slot can be determined.
+This variant is built only with the standard governor profile. It does not alter CPU voltage/frequency tables and is not an overclock build.
 
-The installer also permits execution from recovery. It can update `boot`, process `vendor_boot`, update `dtbo`, and replace the packaged `vendor_dlkm` module payload. These are sensitive partition operations; an Android-version match alone is not enough to establish that a ROM's partition layout and modules match the build.
+## Installer and device safeguards
+
+The AnyKernel3 package checks for `cancunf` and the selected Android major version. It tries standard slot properties, bootconfig, and `bootctl`; if those are unavailable, it reads the AOSP `bootloader_control` record in `misc` and accepts `_a` or `_b` only after validating its magic, version, slot count, and CRC32. The fallback is read-only: it does not write `misc`, guess a slot, or flash both slots. Installation stops if the active slot cannot be determined.
+
+The installer supports execution from recovery. It may update `boot`, process `vendor_boot`, update `dtbo`, and replace the packaged `vendor_dlkm` modules. A matching device name and Android version alone do not establish that the ROM's partition map, kernel ABI, DTB/DTBO, ramdisk, or vendor modules match. Confirm the exact ROM and firmware base and keep a device-appropriate recovery path before installation.
 
 ## Android target inputs
 
-Module-load lists are pinned to Cancunf device-tree snapshots:
+Module-load lists are pinned to YAAP Cancunf device-tree snapshots:
 
-| Android target | YAAP Cancunf device-tree commit | Snapshot |
+| Android target | Device-tree commit | Snapshot label |
 |---|---|---|
 | 15 | `550bd6eab6803d9abe7b8bbea66c20a381a6220b` | `fifteen` |
 | 16 | `43c34e1934bb2e02337f9c41a9f040b14837ecb4` | `sixteen` |
 | 17 | `43c34e1934bb2e02337f9c41a9f040b14837ecb4` | `seventeen` |
 
-The Android 16 and 17 pins were identical when checked. This does not prove that their Lunaris vendor modules are interchangeable. The Android 15 module list comes from a separate, older device-tree snapshot.
+The Android 16 and 17 pins were identical when checked. This is not evidence that their Lunaris vendor modules are interchangeable. Android 15 uses a separate, older device-tree snapshot.
 
-## Automated builds and release naming
+## GitHub Actions, cache, and dispatch
 
-GitHub Actions is defined in `.github/workflows/kernel.yml`:
+The workflow is `.github/workflows/kernel.yml`.
 
-- The build matrix covers Android 15, 16, and 17 in both profiles (six ZIPs total).
-- Pull requests build and retain only the ZIP artifacts; they do not create a GitHub Release.
-- A successful `main` build publishes two separate pre-releases: a standard KernelSU-Next release and an Optimized-Schedutil release.
-- Standard tags use `profilerx-v1`, `profilerx-v2`, and onward. Optimized tags use `profilerx-optimized-v0.1`, `profilerx-optimized-v0.2`, and onward. Older `nightly-*` tags are not used for either sequence.
-- Each GitHub Release contains exactly three ZIP installers for its own profile. SHA-256 digests appear in that release's notes rather than as extra assets.
+- Pull requests build the six stable target/profile combinations and retain ZIP artifacts; they do not publish releases.
+- Pushes to `main` build the six combinations and publish the standard and Optimized release lines separately.
+- The workflow caches the pinned Clang toolchain and uses `ccache`, with separate ccache keys per root implementation, Android target, and profile.
+- Manual dispatch skips the stable matrix and the stable publisher. Select `build_bakasu=true` to build only the three separate BakaSU standard-profile artifacts.
+- BakaSU artifacts are retained by GitHub Actions for 30 days. They are not automatically converted to a release.
 
-### Run a build from GitHub CLI
+Run the BakaSU matrix from GitHub CLI:
 
 ```sh
 gh workflow run kernel.yml \
   --repo katakishi0/cancunf-kernel-kernelsu-next \
-  --ref main
+  --ref main \
+  -f build_bakasu=true
 ```
 
-Check the build and release jobs with:
+List workflow runs and artifacts:
 
 ```sh
 gh run list --repo katakishi0/cancunf-kernel-kernelsu-next --workflow kernel.yml
@@ -84,28 +95,27 @@ gh run list --repo katakishi0/cancunf-kernel-kernelsu-next --workflow kernel.yml
 
 ## Build locally
 
-Use Linux x86-64, sufficient memory and disk space, the dependencies installed by the workflow, and the pinned Clang r416183b toolchain. Build one target/profile at a time:
+Use Linux x86-64, adequate memory and disk space, the workflow dependencies, and the pinned Clang r416183b toolchain. Build one Android target at a time:
 
 ```sh
 ANDROID_TARGET_VERSION=16 BUILD_PROFILE=standard JOBS=2 bash scripts/build-release.sh
 ANDROID_TARGET_VERSION=16 BUILD_PROFILE=optimized JOBS=2 bash scripts/build-release.sh
+ROOT_IMPL=bakasu ANDROID_TARGET_VERSION=16 BUILD_PROFILE=standard JOBS=2 bash scripts/build-release.sh
 ```
 
-`ANDROID_TARGET_VERSION` must be `15`, `16`, or `17`. `BUILD_PROFILE` must be `standard` or `optimized`. Outputs are written to `dist/`; the build exits on missing module-list entries or failed build steps.
+`ANDROID_TARGET_VERSION` must be `15`, `16`, or `17`. `BUILD_PROFILE` must be `standard` or `optimized`; BakaSU currently supports only `standard`. Set `USE_CCACHE=1` to enable local ccache. Outputs are written to `dist/`.
 
-## Compatibility boundaries
+## Overclock status
 
-The device and Android checks reduce accidental cross-target installation, but they do not validate a specific ROM's kernel ABI, vendor modules, partition map, DTB/DTBO, or boot header. Builds have not been boot-tested on physical hardware. Confirm the exact ROM fingerprint and firmware base and keep a recovery path suitable for the device before installing.
-The `cancunf` and Android-version checks are installer safeguards, not a substitute for verifying a ROM's kernel ABI, vendor modules, partition layout, DTB/DTBO, and ramdisk. Check the exact ROM fingerprint and firmware base before installation.
-
-The experimental overclock profile is separate and will not be published until the MT6855 frequency/voltage path and device-specific validation requirements are resolved.
+No experimental overclock ZIP is included or published. The available device-tree and LK evidence establishes nominal A55/A78 operating points, but no CPU frequency/voltage pair above the nominal limits has been verified in the MT6855 hardware LUT. Raising a software clock ceiling alone would not constitute a validated overclock. The experimental build remains blocked until a real additional frequency/voltage point and its stability/safety can be established.
 
 ## Pinned build inputs
 
 | Component | Revision |
 |---|---|
-| DragonHeart Cancunf source | `36e76c28ca905ea5d279300c5b7999cade83088e` |
-| KernelSU-Next | `11c5ff88ed5da6dde1ffef055335352a37c36ae6` (`v3.5.0`) |
+| DragonHeart Cancunf kernel source | `36e76c28ca905ea5d279300c5b7999cade83088e` |
+| KernelSU-Next stable integration | `11c5ff88ed5da6dde1ffef055335352a37c36ae6` (`v3.5.0`) |
+| BakaSU experimental integration | `5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac` (`v1.0.0`) |
 | Android Clang r416183b | `54220fd601050b350b2af7adc913089ebf0e7aed` |
 | YAAP Cancunf Android 15 module lists | `550bd6eab6803d9abe7b8bbea66c20a381a6220b` |
 | YAAP Cancunf Android 16/17 module lists | `43c34e1934bb2e02337f9c41a9f040b14837ecb4` |
@@ -115,9 +125,13 @@ The experimental overclock profile is separate and will not be published until t
 
 - [DragonHeart Cancunf kernel source](https://github.com/cyberknight777/dragonheart_kernel_motorola_cancunf)
 - [KernelSU-Next v3.5.0 release](https://github.com/KernelSU-Next/KernelSU-Next/releases/tag/v3.5.0)
-- [KernelSU-Next compatibility and installation documentation](https://github.com/KernelSU-Next/KernelSU-Next)
+- [KernelSU-Next documentation](https://github.com/KernelSU-Next/KernelSU-Next)
+- [BakaSU v1.0.0 release](https://github.com/Baka-SU/BakaSU/releases/tag/v1.0.0)
+- [BakaSU build guide](https://bakasu.org/guide/build/)
+- [BakaSU manual integration guide](https://bakasu.org/guide/manual-integrate)
+- [BakaSU Manager compatibility guide](https://bakasu.org/pt_BR/difference-with-kernelsu/manager-management)
+- [ReSukiSU](https://resukisu.org/)
 - [YAAP Cancunf device tree](https://github.com/yaap/device_motorola_cancunf)
 - [DragonHeart Cancunf AnyKernel3 installer](https://github.com/cyberknight777/anykernel3/tree/cancunf)
 - [Linux Operating Performance Points documentation](https://docs.kernel.org/power/opp.html)
-- [BakaSU build guide](https://bakasu.org/guide/build/)
 - [Motorola kernel source repository](https://github.com/MotorolaMobilityLLC/kernel-mtk)

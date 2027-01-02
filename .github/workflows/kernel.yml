@@ -6,9 +6,15 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_bakasu:
+        description: Build the separate BakaSU multi-manager variant for Android 15/16/17
+        required: false
+        type: boolean
+        default: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: profilerx-cancunf-${{ github.ref }}
@@ -16,6 +22,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_dispatch'
     name: Android ${{ matrix.android_version }} / ${{ matrix.build_profile }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -36,11 +43,25 @@ jobs:
           sudo apt-get clean
           df -h
 
+      - name: Restore pinned Clang toolchain
+        uses: actions/cache@v4
+        with:
+          path: .work/clang
+          key: profilerx-clang-r416183b-${{ runner.os }}
+
+      - name: Restore ccache for this target and profile
+        uses: actions/cache@v4
+        with:
+          path: .cache/ccache
+          key: profilerx-ccache-v1-${{ runner.os }}-ksu-next-android${{ matrix.android_version }}-${{ matrix.build_profile }}-${{ github.sha }}
+          restore-keys: |
+            profilerx-ccache-v1-${{ runner.os }}-ksu-next-android${{ matrix.android_version }}-${{ matrix.build_profile }}-
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential cpio curl flex git libelf-dev liblz4-tool \
+            bc bison build-essential ccache cpio curl flex git libelf-dev liblz4-tool \
             libncurses-dev libssl-dev lz4 python3 zip unzip xz-utils kmod \
             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
           sudo rm -rf /var/lib/apt/lists/*
@@ -48,6 +69,9 @@ jobs:
       - name: Build target/profile ZIP
         env:
           JOBS: '2'
+          USE_CCACHE: '1'
+          CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+          CCACHE_MAXSIZE: 3G
           ANDROID_TARGET_VERSION: ${{ matrix.android_version }}
           BUILD_PROFILE: ${{ matrix.build_profile }}
         run: bash scripts/build-release.sh
@@ -60,12 +84,77 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-bakasu:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_bakasu
+    name: BakaSU multi-manager / Android ${{ matrix.android_version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        android_version: ['15', '16', '17']
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc
+          sudo apt-get clean
+          df -h
+
+      - name: Restore pinned Clang toolchain
+        uses: actions/cache@v4
+        with:
+          path: .work/clang
+          key: profilerx-clang-r416183b-${{ runner.os }}
+
+      - name: Restore BakaSU ccache for this Android target
+        uses: actions/cache@v4
+        with:
+          path: .cache/ccache
+          key: profilerx-ccache-v1-${{ runner.os }}-bakasu-android${{ matrix.android_version }}-standard-${{ github.sha }}
+          restore-keys: |
+            profilerx-ccache-v1-${{ runner.os }}-bakasu-android${{ matrix.android_version }}-standard-
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache cpio curl flex git libelf-dev liblz4-tool \
+            libncurses-dev libssl-dev lz4 python3 zip unzip xz-utils kmod \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          sudo rm -rf /var/lib/apt/lists/*
+
+      - name: Build BakaSU multi-manager ZIP
+        env:
+          JOBS: '2'
+          USE_CCACHE: '1'
+          CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+          CCACHE_MAXSIZE: 3G
+          ROOT_IMPL: bakasu
+          ANDROID_TARGET_VERSION: ${{ matrix.android_version }}
+          BUILD_PROFILE: standard
+        run: bash scripts/build-release.sh
+
+      - name: Upload BakaSU ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: profilerx-bakasu-${{ github.sha }}-android${{ matrix.android_version }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 30
+
   publish:
     name: Publish separate standard and optimized releases
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - name: Check out full history for changelog generation
         uses: actions/checkout@v4
@@ -85,7 +174,10 @@ jobs:
           set -euo pipefail
           mapfile -t zips < <(find dist -maxdepth 1 -type f -name '*.zip' | sort)
           [[ "${#zips[@]}" -eq 6 ]]
-          find dist -maxdepth 1 -type f ! -name '*.zip' -print -quit | grep -q . && exit 1 || true
+          if find dist -maxdepth 1 -type f ! -name '*.zip' -print -quit | grep -q .; then
+            echo 'Unexpected non-ZIP file in release payload' >&2
+            exit 1
+          fi
           printf 'Release ZIPs:\n'
           printf '  %s\n' "${zips[@]}"
 

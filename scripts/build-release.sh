@@ -6,8 +6,21 @@ cd "$ROOT_DIR"
 
 KERNEL_COMMIT="$(git rev-parse HEAD)"
 KSU_COMMIT="11c5ff88ed5da6dde1ffef055335352a37c36ae6"
+BAKASU_COMMIT="5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac"
 CLANG_COMMIT="54220fd601050b350b2af7adc913089ebf0e7aed"
 ANYKERNEL_COMMIT="9edff93e6b126fbc9c42cab9b2199fb19b579d5d"
+ROOT_IMPL="${ROOT_IMPL:-kernelsu-next}"
+case "$ROOT_IMPL" in
+    kernelsu-next)
+        ROOT_SUFFIX="KernelSU"
+        ROOT_LABEL="KernelSU-Next v3.5.0"
+        ;;
+    bakasu)
+        ROOT_SUFFIX="BakaSU-MultiManager"
+        ROOT_LABEL="BakaSU v1.0.0 with manual non-GKI hooks and multi-manager support"
+        ;;
+    *) echo "Unsupported root integration: $ROOT_IMPL (choose kernelsu-next or bakasu)" >&2; exit 2 ;;
+esac
 ANDROID_TARGET_VERSION="${ANDROID_TARGET_VERSION:-16}"
 case "$ANDROID_TARGET_VERSION" in
     15) DEVICE_TREE_COMMIT="550bd6eab6803d9abe7b8bbea66c20a381a6220b" ;;
@@ -17,12 +30,15 @@ esac
 BUILD_PROFILE="${BUILD_PROFILE:-standard}"
 case "$BUILD_PROFILE" in
     standard)
-        PROFILE_SUFFIX="KernelSU"
-        PROFILE_LABEL="KernelSU-Next only; preserves the DragonHeart performance governor default"
+        PROFILE_SUFFIX="$ROOT_SUFFIX"
+        PROFILE_LABEL="$ROOT_LABEL; preserves the DragonHeart performance governor default"
         ;;
     optimized)
+        [[ "$ROOT_IMPL" == "kernelsu-next" ]] || {
+            echo "The optimized profile is currently defined only for KernelSU-Next" >&2; exit 2;
+        }
         PROFILE_SUFFIX="Optimized-Schedutil"
-        PROFILE_LABEL="KernelSU-Next with schedutil as the default governor; performance remains available"
+        PROFILE_LABEL="$ROOT_LABEL with schedutil as the default governor; performance remains available"
         ;;
     *) echo "Unsupported build profile: $BUILD_PROFILE (choose standard or optimized)" >&2; exit 2 ;;
 esac
@@ -32,6 +48,8 @@ OUT_DIR="${OUT_DIR:-$WORK_DIR/out}"
 DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
 TOOLCHAIN_DIR="${TOOLCHAIN_DIR:-$WORK_DIR/clang}"
 AK3_DIR="${AK3_DIR:-$WORK_DIR/anykernel3}"
+BAKASU_DIR="$WORK_DIR/bakasu"
+KSU_BACKUP_DIR="$WORK_DIR/kernelsu-next-original"
 JOBS="${JOBS:-$(nproc)}"
 ARCH=arm64
 
@@ -55,6 +73,53 @@ export KBUILD_BUILD_USER="cancunf-ci"
 export KBUILD_BUILD_HOST="github-actions"
 export KBUILD_BUILD_VERSION="1"
 
+if [[ "${USE_CCACHE:-0}" == "1" ]]; then
+    command -v ccache >/dev/null || { echo "USE_CCACHE=1 but ccache is unavailable" >&2; exit 2; }
+    export CCACHE_DIR="${CCACHE_DIR:-$ROOT_DIR/.cache/ccache}"
+    export CCACHE_BASEDIR="$ROOT_DIR"
+    export CCACHE_COMPILERCHECK=content
+    export CCACHE_COMPRESS=1
+    mkdir -p "$CCACHE_DIR"
+    ccache --max-size "${CCACHE_MAXSIZE:-3G}"
+    ccache --zero-stats
+fi
+
+if [[ "$ROOT_IMPL" == "bakasu" ]]; then
+    if [[ -e "$KSU_BACKUP_DIR" ]]; then
+        echo "Refusing to overwrite existing KernelSU source backup: $KSU_BACKUP_DIR" >&2
+        exit 2
+    fi
+    if [[ ! -d "$BAKASU_DIR/.git" ]]; then
+        mkdir -p "$BAKASU_DIR"
+        git -C "$BAKASU_DIR" init -q
+        git -C "$BAKASU_DIR" remote add origin https://github.com/Baka-SU/BakaSU.git
+    fi
+    git -C "$BAKASU_DIR" fetch --depth=1 origin "$BAKASU_COMMIT"
+    git -C "$BAKASU_DIR" checkout -q --detach FETCH_HEAD
+    [[ "$(git -C "$BAKASU_DIR" rev-parse HEAD)" == "$BAKASU_COMMIT" ]] || {
+        echo "BakaSU checkout does not match the pinned commit" >&2; exit 1;
+    }
+    if [[ -n "$(git status --porcelain -- fs/stat.c fs/exec.c fs/open.c kernel/reboot.c drivers/kernelsu)" ]]; then
+        echo "BakaSU integration requires clean kernel hook files and drivers/kernelsu" >&2
+        exit 2
+    fi
+    restore_bakasu_source() {
+        local result=$?
+        trap - EXIT
+        if [[ -d "$KSU_BACKUP_DIR" ]]; then
+            git checkout -- fs/stat.c fs/exec.c fs/open.c kernel/reboot.c || result=1
+            rm -f "$ROOT_DIR/drivers/kernelsu"
+            mv "$KSU_BACKUP_DIR" "$ROOT_DIR/drivers/kernelsu" || result=1
+        fi
+        exit "$result"
+    }
+    trap restore_bakasu_source EXIT
+    mv "$ROOT_DIR/drivers/kernelsu" "$KSU_BACKUP_DIR"
+    ln -s "$(realpath --relative-to="$ROOT_DIR/drivers" "$BAKASU_DIR/kernel")" \
+        "$ROOT_DIR/drivers/kernelsu"
+    python3 "$ROOT_DIR/scripts/apply-bakasu-manual-hooks.py" "$ROOT_DIR"
+fi
+
 MAKE_ARGS=(
     "O=$OUT_DIR"
     "ARCH=$ARCH"
@@ -65,10 +130,13 @@ MAKE_ARGS=(
     "LLVM_IAS=1"
     "CROSS_COMPILE=aarch64-linux-gnu-"
     "CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
-    "KSU_GIT_VERSION_VALID=1"
-    "KSU_GIT_VERSION=3808"
-    "KSU_GIT_TAG=v3.5.0"
 )
+if [[ "$ROOT_IMPL" == "kernelsu-next" ]]; then
+    MAKE_ARGS+=("KSU_GIT_VERSION_VALID=1" "KSU_GIT_VERSION=3808" "KSU_GIT_TAG=v3.5.0")
+fi
+if [[ "${USE_CCACHE:-0}" == "1" ]]; then
+    MAKE_ARGS+=("CC=ccache clang")
+fi
 
 make "${MAKE_ARGS[@]}" dragonheart_defconfig
 "$ROOT_DIR/scripts/config" --file "$OUT_DIR/.config" \
@@ -79,6 +147,16 @@ make "${MAKE_ARGS[@]}" dragonheart_defconfig
     --enable MODVERSIONS \
     --enable EXT4_FS \
     --enable KALLSYMS_ALL
+if [[ "$ROOT_IMPL" == "bakasu" ]]; then
+    "$ROOT_DIR/scripts/config" --file "$OUT_DIR/.config" \
+        --enable KSU_MANUAL_HOOK \
+        --disable KSU_TRACEPOINT_HOOK \
+        --enable KSU_MULTI_MANAGER_SUPPORT \
+        --disable KSU_DISABLE_MANAGER \
+        --enable KSU_MANUAL_HOOK_AUTO_SETUID_HOOK \
+        --enable KSU_MANUAL_HOOK_AUTO_INITRC_HOOK \
+        --enable KSU_MANUAL_HOOK_AUTO_INPUT_HOOK
+fi
 case "$BUILD_PROFILE" in
     standard)
         "$ROOT_DIR/scripts/config" --file "$OUT_DIR/.config" \
@@ -98,6 +176,13 @@ make "${MAKE_ARGS[@]}" olddefconfig
 grep -q '^CONFIG_KSU=y$' "$OUT_DIR/.config"
 grep -q '^CONFIG_KPROBES=y$' "$OUT_DIR/.config"
 grep -q '^CONFIG_CPU_FREQ_GOV_PERFORMANCE=y$' "$OUT_DIR/.config"
+if [[ "$ROOT_IMPL" == "bakasu" ]]; then
+    grep -q '^CONFIG_KSU_MANUAL_HOOK=y$' "$OUT_DIR/.config"
+    grep -q '^CONFIG_KSU_MULTI_MANAGER_SUPPORT=y$' "$OUT_DIR/.config"
+    grep -q '^CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y$' "$OUT_DIR/.config"
+    grep -q '^CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y$' "$OUT_DIR/.config"
+    grep -q '^CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y$' "$OUT_DIR/.config"
+fi
 case "$BUILD_PROFILE" in
     standard) grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y$' "$OUT_DIR/.config" ;;
     optimized) grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y$' "$OUT_DIR/.config" ;;
@@ -105,6 +190,9 @@ esac
 
 make -j"$JOBS" "${MAKE_ARGS[@]}" \
     Image.gz dtbo.img mediatek/mt6855.dtb modules
+if [[ "${USE_CCACHE:-0}" == "1" ]]; then
+    ccache --show-stats
+fi
 
 KERNEL_RELEASE="$(make -s "${MAKE_ARGS[@]}" kernelrelease)"
 make -j"$JOBS" "${MAKE_ARGS[@]}" \
@@ -323,6 +411,11 @@ cp -p "$DIST_DIR/anykernel-config/vendor_dlkm_file_contexts" "$AK3_DIR/config/ve
 
 VERSION="$(sed -n 's/^ver=//p' "$ROOT_DIR/version")"
 ZIP_NAME="ProfilerX-Android${ANDROID_TARGET_VERSION}-${PROFILE_SUFFIX}.zip"
+if [[ "$ROOT_IMPL" == "kernelsu-next" ]]; then
+    ROOT_PIN_INFO="KernelSU-Next commit: ${KSU_COMMIT}"
+else
+    ROOT_PIN_INFO="BakaSU v1.0.0 commit: ${BAKASU_COMMIT}; manual Linux 5.10 hooks; multi-manager enabled"
+fi
 (
     cd "$AK3_DIR"
     zip -qr "$DIST_DIR/$ZIP_NAME" . -x '.git/*' -x 'README.md' -x '*.zip'
@@ -335,7 +428,7 @@ Target Android release: ${ANDROID_TARGET_VERSION}
 Build profile: ${PROFILE_LABEL}
 Installer guards: ro.product.device=cancunf and ro.build.version.release=${ANDROID_TARGET_VERSION}
 Kernel source commit: ${KERNEL_COMMIT}
-KernelSU-Next commit: ${KSU_COMMIT}
+Root integration: ${ROOT_PIN_INFO}
 Clang toolchain commit: ${CLANG_COMMIT}
 Cancunf module-list source commit: ${DEVICE_TREE_COMMIT}
 AnyKernel3 installer commit: ${ANYKERNEL_COMMIT}
